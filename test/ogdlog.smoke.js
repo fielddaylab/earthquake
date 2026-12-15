@@ -11,8 +11,28 @@ const fs = require("fs");
 const vm = require("vm");
 const path = require("path");
 
-const EXPECTED_ENDPOINT = "https://logger.api.opengamedata.io/log.php";
-const EXPECTED_SCHEMA = "1.0-alpha";
+// The game sets NO transport overrides (David's ruling 2026-12-15: games
+// inherit the module default, the package is updated later), so the expected
+// endpoint and schema are read out of the INSTALLED package rather than
+// hard-coded here. This keeps the test correct across package versions: when
+// opengamedata-log-js repoints its default, this test follows it.
+const PKG_LOGCONSTS = path.join(__dirname, "..", "node_modules",
+    "opengamedata-log-js", "src", "LogConsts.js");
+function moduleDefaults() {
+    const src = fs.readFileSync(PKG_LOGCONSTS, "utf8");
+    const endpoint = /OGDLogEndpoint\s*=\s*"([^"]+)"/.exec(src);
+    const schemaKey = /SchemaVersion:\s*OGDSchemaVersion\.(\w+)/.exec(src);
+    const schemaVal = schemaKey &&
+        new RegExp(schemaKey[1] + ':\\s*"([^"]+)"').exec(src);
+    if (!endpoint || !schemaVal) {
+        console.error("could not read the module defaults out of " + PKG_LOGCONSTS);
+        process.exit(1);
+    }
+    return { endpoint: endpoint[1], schema: schemaVal[1] };
+}
+const DEFAULTS = moduleDefaults();
+const EXPECTED_ENDPOINT = DEFAULTS.endpoint;
+const EXPECTED_SCHEMA = DEFAULTS.schema;
 
 const sent = [];
 
@@ -60,10 +80,10 @@ check(typeof makeOGDLogger === "function", "bundle exposes window.makeOGDLogger"
 // exactly how src/scenes/gameplayScene.js constructs it
 const logger = makeOGDLogger("EARTHQUAKE", "1", "1");
 
-// --- the two explicit OGD 1.0 transport settings ---------------------------
+// --- transport settings: inherited, never set by the game ------------------
 check(logger.getSchemaVersion() === EXPECTED_SCHEMA,
-    "schema version set explicitly to " + EXPECTED_SCHEMA +
-    " (package default is \"1.0\", which log.php reads as the 0.1 schema)");
+    "schema version is the module default \"" + EXPECTED_SCHEMA +
+    "\" (the game calls no setSchemaVersion())");
 
 logger.setGameSegment({ level: 2 });
 logger.logEvent(EarthquakeEvents.BEGIN.id, EarthquakeEvents.BEGIN.name,
@@ -86,8 +106,8 @@ const url = new URL(req.url);
 
 check(req.method === "POST", "POSTs");
 check(url.origin + url.pathname === EXPECTED_ENDPOINT,
-    "endpoint set explicitly to " + EXPECTED_ENDPOINT +
-    " (package default is the old ogdlogger.fielddaylab.wisc.edu host)");
+    "endpoint is the module default " + EXPECTED_ENDPOINT +
+    " (the game calls no setEndpoint())");
 check(url.searchParams.get("game_id") === "EARTHQUAKE", "game_id=EARTHQUAKE");
 check(params.get("log_version") === "1", "log_version sent as a session form field");
 check(params.get("game_version") === "1", "game_version preserves the slog app version (1)");
@@ -101,22 +121,15 @@ check(events.every(e => "event_data" in e), "every event carries event_data (log
 check(events.every(e => "game_segment" in e), "game_segment carries the level");
 check(events.every(e => "session_sequence_index" in e), "session_sequence_index present");
 
-// KNOWN UPSTREAM BUG (3.0.0-rc1 AND rc2): LogUtils.BuildOGDUrl() writes the
-// *constant* OGDSchemaVersion.V1_0 ("1.0") into the query string instead of the
-// configured OGDLogConsts.SchemaVersion, so setSchemaVersion("1.0-alpha") is
-// correctly recorded (getSchemaVersion() above) but does not reach the wire.
-// Reported with the port; the assertion below documents today's actual
-// behaviour so this test does not silently pass once upstream is fixed.
+// The wire schema_version must equal the module default too, since the game
+// configures nothing. (Historical note: LogUtils.BuildOGDUrl() writes the
+// constant OGDSchemaVersion.V1_0 rather than the configured value; with the
+// game setting no override, configured and wire values agree either way.)
 const onWire = url.searchParams.get("schema_version");
-if (onWire === EXPECTED_SCHEMA) {
-    console.log("  ok   schema_version=" + EXPECTED_SCHEMA + " on the query string (upstream fix has landed)");
-} else {
-    console.log("  WARN schema_version on the wire is \"" + onWire + "\", not \"" + EXPECTED_SCHEMA +
-        "\" -- upstream LogUtils.BuildOGDUrl() hardcodes OGDSchemaVersion.V1_0. " +
-        "The game's setSchemaVersion() call is correct and starts working the moment that is fixed.");
-}
+check(onWire === EXPECTED_SCHEMA,
+    "schema_version=" + EXPECTED_SCHEMA + " on the query string (module default)");
 
-console.log("\nendpoint in use: " + url.origin + url.pathname);
+console.log("\nendpoint in use (module default, not overridden): " + url.origin + url.pathname);
 console.log("schema configured: " + logger.getSchemaVersion() + " / on the wire: " + onWire);
 
 console.log(failures === 0 ? "\nPASS" : "\n" + failures + " FAILURE(S)");
