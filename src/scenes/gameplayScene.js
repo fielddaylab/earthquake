@@ -111,10 +111,35 @@ var GamePlayScene = function(game, stage)
 
   var mySlog;
 
-  // Keeps the OGD game_segment in step with the game's own current level.
-  var syncLevelSegment = function (lvl)
+  // Keeps the OGD game_segment and game_state in step with the game.
+  //
+  // game_segment carries the level index: where the player is in the
+  // progression. The level NAME is deliberately not added here - every event
+  // that needs it already carries `levelName` in its event_data, so putting it
+  // in the segment would duplicate a long string onto every event for +5.48%
+  // (measured, see test/ogdlog.bytes.js and the enrichment plan on the card).
+  //
+  // game_state carries the three counters describing how much work the player
+  // had already done toward the answer at the instant BEFORE the event. This is
+  // what makes a GUESS_CLICK or DRAG_RING interpretable on its own:
+  //   gs - guesses committed so far in this level
+  //   nr - seismic rings currently placed
+  //   rc - ring adjustments made so far in this level
+  // Keys are two characters on purpose: game_state is serialised into EVERY
+  // event, so key length is paid dozens of times per session. Measured cost of
+  // this object is +8.51% bytes on the wire.
+  //
+  // `before` lets a call site override the snapshot with the values as they
+  // stood before its own event, since several of these counters are incremented
+  // before the log call runs.
+  var syncLevelSegment = function (lvl, before)
   {
     mySlog.setGameSegment({ level: (typeof lvl === "undefined" ? cur_level : lvl) });
+    mySlog.setGameState({
+      gs: before && typeof before.gs === "number" ? before.gs : numGuesses,
+      nr: before && typeof before.nr === "number" ? before.nr : numRings,
+      rc: before && typeof before.rc === "number" ? before.rc : numRingChanges
+    });
   }
 
   //log functions
@@ -136,7 +161,9 @@ var GamePlayScene = function(game, stage)
   }
   var log_guess_click = function(guessNum, ringNum, distToEpi)
   {
-    syncLevelSegment();
+    // numGuesses was already incremented for this guess (line ~3026), so the
+    // state BEFORE the event had one fewer.
+    syncLevelSegment(undefined, { gs: guessNum - 1, nr: ringNum });
     mySlog.logEvent(EarthquakeEvents.GUESS_CLICK.id, EarthquakeEvents.GUESS_CLICK.name, {
       guessNumber:guessNum,
       numRings:ringNum,
@@ -145,7 +172,8 @@ var GamePlayScene = function(game, stage)
   }
   var log_drag_ring = function(ringNum, numGuesses, time, distance)
   {
-    syncLevelSegment();
+    // numRingChanges was already incremented for this drag (line ~3539).
+    syncLevelSegment(undefined, { gs: numGuesses, rc: numRingChanges - 1 });
     mySlog.logEvent(EarthquakeEvents.DRAG_RING.id, EarthquakeEvents.DRAG_RING.name, {
       levelName:cur_level_name,
       ringNumber:ringNum,
