@@ -85,13 +85,23 @@ check(logger.getSchemaVersion() === EXPECTED_SCHEMA,
     "schema version is the module default \"" + EXPECTED_SCHEMA +
     "\" (the game calls no setSchemaVersion())");
 
-logger.setGameSegment({ level: 2 });
+// OGD 1.0 enrichment: syncLevelSegment() in gameplayScene.js sets both the
+// segment and a 3-counter game_state before every event. Mirrored here.
+const sync = (level, gs, nr, rc) => {
+    logger.setGameSegment({ level: level });
+    logger.setGameState({ gs: gs, nr: nr, rc: rc });
+};
+
+sync(2, 0, 0, 0);
 logger.logEvent(EarthquakeEvents.BEGIN.id, EarthquakeEvents.BEGIN.name,
     { levelName: "L2", cityLocations: { city_0: { x: 1, y: 2 } }, correctEpicenter: { x: 3, y: 4 }, timelineLocations: [5] });
+sync(2, 0, 3, 4);  // pre-guess snapshot, as log_guess_click() passes it
 logger.logEvent(EarthquakeEvents.GUESS_CLICK.id, EarthquakeEvents.GUESS_CLICK.name,
     { guessNumber: 1, numRings: 3, distanceToEpicenter: 42.5 });
+sync(2, 1, 1, 3);  // pre-drag snapshot, as log_drag_ring() passes it
 logger.logEvent(EarthquakeEvents.DRAG_RING.id, EarthquakeEvents.DRAG_RING.name,
     { levelName: "L2", ringNumber: 1, numGuesses: 1, dragTime: 2.5, distanceFromCorrectTime: 0.8 });
+sync(2, 2, 3, 4);
 logger.logEvent(EarthquakeEvents.COMPLETE.id, EarthquakeEvents.COMPLETE.name,
     { levelName: "L2", numGuesses: 2, ringChanges: 4, levelTime: 61.2, numRings: 3 });
 logger.logEvent(EarthquakeEvents.TUTORIAL_EXIT.id, EarthquakeEvents.TUTORIAL_EXIT.name,
@@ -117,8 +127,29 @@ check(JSON.stringify(events.map(e => e.event_name)) ===
       JSON.stringify(["BEGIN", "GUESS_CLICK", "DRAG_RING", "COMPLETE", "TUTORIAL_EXIT"]),
       "event names unchanged from the simplelog era");
 check(events.every(e => typeof e.event_id === "number"), "every event carries a numeric event_id");
+// Pin the actual catalog codes. A mistyped OGDEvents path yields undefined
+// silently, and a plausible-but-wrong code is worse than a crash: it
+// mis-aligns this game against every other game in cross-game analyses.
+check(JSON.stringify(events.map(e => e.event_id)) === JSON.stringify([3100, 4000, 4107, 3101, 2202]),
+      "event_ids are the reserved catalog codes 3100/4000/4107/3101/2202");
 check(events.every(e => "event_data" in e), "every event carries event_data (log.php rejects v1.0 events without it)");
 check(events.every(e => "game_segment" in e), "game_segment carries the level");
+
+// --- OGD 1.0 enrichment -------------------------------------------------
+check(events.every(e => "game_state" in e), "every event carries game_state");
+const states = events.map(e => JSON.parse(e.game_state));
+check(states.every(s => Object.keys(s).join(",") === "gs,nr,rc"),
+      "game_state has the same three keys on every event (gs,nr,rc), as the schema requires");
+check(states.every(s => typeof s.gs === "number" && typeof s.nr === "number" && typeof s.rc === "number"),
+      "game_state values are all plain scalars - no arrays, no nesting");
+// GUESS_CLICK must describe the state BEFORE the guess it reports.
+const guess = events.find(e => e.event_name === "GUESS_CLICK");
+check(JSON.parse(guess.game_state).gs === JSON.parse(guess.event_data).guessNumber - 1,
+      "GUESS_CLICK game_state.gs excludes the guess being logged");
+// The level name must NOT be duplicated into game_segment: it is already in
+// event_data, and duplicating it measured +5.48% for no new information.
+check(events.every(e => Object.keys(JSON.parse(e.game_segment)).join(",") === "level"),
+      "game_segment stays {level} only - the level name is not duplicated into it");
 check(events.every(e => "session_sequence_index" in e), "session_sequence_index present");
 
 // The wire schema_version must equal the module default too, since the game
