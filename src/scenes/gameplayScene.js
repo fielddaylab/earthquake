@@ -111,110 +111,82 @@ var GamePlayScene = function(game, stage)
 
   var mySlog;
 
+  // Keeps the OGD game_segment in step with the game's own current level.
+  var syncLevelSegment = function (lvl)
+  {
+    mySlog.setGameSegment({ level: (typeof lvl === "undefined" ? cur_level : lvl) });
+  }
+
   //log functions
   var log_level_begin = function(selectedLevel, selectedLevelName, cities, corrEpicenter, timelineLocs)
   {
-    var log_data =
+    var event_data =
     {
-      level:selectedLevel,
-      event:"BEGIN",
-      event_data_complex:{
-        levelName:selectedLevelName,
-        cityLocations:{},
-        correctEpicenter:corrEpicenter,
-        timelineLocations:timelineLocs
-      }
+      levelName:selectedLevelName,
+      cityLocations:{},
+      correctEpicenter:corrEpicenter,
+      timelineLocations:timelineLocs
     };
     for (var i = 0; i < cities.length; i++) {
-      log_data.event_data_complex.cityLocations['city_'+i] = {x:cities[i].x, y:cities[i].y};
+      event_data.cityLocations['city_'+i] = {x:cities[i].x, y:cities[i].y};
     }
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+
+    syncLevelSegment(selectedLevel);
+    mySlog.logEvent(EarthquakeEvents.BEGIN.id, EarthquakeEvents.BEGIN.name, event_data);
   }
   var log_guess_click = function(guessNum, ringNum, distToEpi)
   {
-    var log_data =
-    {
-      level:cur_level,
-      event:"CUSTOM",
-      event_custom:1,
-      event_data_complex:{
-        event_custom:"GUESS_CLICK",
-        guessNumber:guessNum,
-        numRings:ringNum,
-        distanceToEpicenter:distToEpi
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(EarthquakeEvents.GUESS_CLICK.id, EarthquakeEvents.GUESS_CLICK.name, {
+      guessNumber:guessNum,
+      numRings:ringNum,
+      distanceToEpicenter:distToEpi
+    });
   }
   var log_drag_ring = function(ringNum, numGuesses, time, distance)
   {
-    var log_data =
-    {
-      level:cur_level,
-      event:"CUSTOM",
-      event_custom:2,
-      event_data_complex:{
-        event_custom:"DRAG_RING",
-        levelName:cur_level_name,
-        ringNumber:ringNum,
-        numGuesses:numGuesses,
-        dragTime:time,
-        distanceFromCorrectTime:distance
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(EarthquakeEvents.DRAG_RING.id, EarthquakeEvents.DRAG_RING.name, {
+      levelName:cur_level_name,
+      ringNumber:ringNum,
+      numGuesses:numGuesses,
+      dragTime:time,
+      distanceFromCorrectTime:distance
+    });
   }
   var log_level_complete = function(time)
   {
-    var log_data =
-    {
-      level:cur_level,
-      event:"COMPLETE",
-      event_data_complex:{
-        levelName:cur_level_name,
-        numGuesses:numGuesses,
-        ringChanges:numRingChanges,
-        levelTime:time,
-        numRings:numRings
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(EarthquakeEvents.COMPLETE.id, EarthquakeEvents.COMPLETE.name, {
+      levelName:cur_level_name,
+      numGuesses:numGuesses,
+      ringChanges:numRingChanges,
+      levelTime:time,
+      numRings:numRings
+    });
   }
 
   var log_tutorial_exit = function(level, time, completed) {
-    var log_data =
-    {
-      level:cur_level,
-      event:"CUSTOM",
-      event_custom:3,
-      event_data_complex:{
-        event_custom:"TUTORIAL_EXIT",
-        levelName:cur_level_name,
-        levelTime:time,
-        finishedLevel:completed
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(EarthquakeEvents.TUTORIAL_EXIT.id, EarthquakeEvents.TUTORIAL_EXIT.name, {
+      levelName:cur_level_name,
+      levelTime:time,
+      finishedLevel:completed
+    });
+    // a tutorial exit can be the last thing before the page unloads
+    mySlog.flush();
   }
 
   self.ready = function()
   {
-    mySlog = new slog('EARTHQUAKE',1);
+    // OGD 1.0: the hand-rolled `slog` was replaced by the opengamedata-log-js
+    // package (bundled into src/utils/ogdlog.bundle.js). window.makeOGDLogger
+    // constructs OGDLogger("EARTHQUAKE", "1", "1"); the endpoint and schema
+    // version are the module's shipped defaults (David's ruling 2026-12-15:
+    // games inherit from the module, the package is updated later).
+    // `level` used to ride inside each event; under 1.0 it is session context,
+    // so it is set via setGameSegment() and attached to every event.
+    mySlog = makeOGDLogger('EARTHQUAKE', '1', '1');
     hoverer = new PersistentHoverer({source:stage.dispCanv.canvas});
     dragger = new Dragger({source:stage.dispCanv.canvas});
     clicker = new Clicker({source:stage.dispCanv.canvas});
